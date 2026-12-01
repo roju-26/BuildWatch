@@ -9,6 +9,7 @@ from app.database.session import get_db
 from app.enums import CaseStatus, PublicAreaType, Role
 from app.schemas.case import Case, HistoryItem, StatusUpdate
 from app.services.case_id import generate_case_id
+from app.services.duplicates import find_duplicate
 from app.services.severity import calculate_severity
 from app.services.status_flow import is_allowed
 from app.utils.image_storage import save_image
@@ -116,6 +117,21 @@ def create_report(
     db: Session = Depends(get_db),
 ):
     filename = save_image(image)
+    dup = find_duplicate(db, latitude, longitude)
+    if dup:
+        db.execute(
+            text(
+                "INSERT INTO duplicate_links (case_id, duplicate_image_path, "
+                "location_similarity, image_similarity) VALUES (:c, :p, :ls, 0.0)"
+            ),
+            {
+                "c": dup["matched_case_id"],
+                "p": f"/uploads/{filename}",
+                "ls": dup["location_similarity"],
+            },
+        )
+        db.commit()
+        return get_report(dup["matched_case_id"], db)
     case_id = generate_case_id(db)
     db.execute(
         text(
@@ -177,4 +193,5 @@ def update_status(case_id: str, body: StatusUpdate, db: Session = Depends(get_db
     )
     db.commit()
     return get_report(case_id, db)
+
 
