@@ -264,3 +264,59 @@ def submit_follow_up(
         "image_similarity": sim,
     }
 
+
+
+from app.schemas.case import VerifyRequest
+
+
+@router.post("/{case_id}/verify", response_model=Case)
+def verify_report(case_id: str, body: VerifyRequest, db: Session = Depends(get_db)):
+    current_value = db.execute(
+        text("SELECT status FROM cases WHERE case_id = :c"), {"c": case_id}
+    ).scalar()
+    if not current_value:
+        raise HTTPException(status_code=404, detail="Case not found")
+    if current_value != "VERIFICATION_PENDING":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Case must be VERIFICATION_PENDING to verify (now {current_value})",
+        )
+
+    last = db.execute(
+        text(
+            "SELECT removal_status, image_similarity FROM case_images "
+            "WHERE case_id = :c AND image_type = 'FOLLOW_UP' ORDER BY id DESC LIMIT 1"
+        ),
+        {"c": case_id},
+    ).mappings().first()
+
+    new_status = "RESOLVED" if body.verified else "IN_PROGRESS"
+    default_note = "Verified by administrator" if body.verified else "Not verified, sent back to work"
+
+    db.execute(
+        text(
+            "INSERT INTO verifications (case_id, ai_removal_status, ai_similarity, verified, note) "
+            "VALUES (:c, :r, :s, :v, :n)"
+        ),
+        {
+            "c": case_id,
+            "r": last["removal_status"] if last else None,
+            "s": last["image_similarity"] if last else None,
+            "v": body.verified,
+            "n": body.note,
+        },
+    )
+    db.execute(
+        text("UPDATE cases SET status = :s, updated_at = now() WHERE case_id = :c"),
+        {"s": new_status, "c": case_id},
+    )
+    db.execute(
+        text(
+            "INSERT INTO status_history (case_id, old_status, new_status, note) "
+            "VALUES (:c, 'VERIFICATION_PENDING', :n, :note)"
+        ),
+        {"c": case_id, "n": new_status, "note": body.note or default_note},
+    )
+    db.commit()
+    return get_report(case_id, db)
+
