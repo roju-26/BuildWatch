@@ -195,3 +195,72 @@ def update_status(case_id: str, body: StatusUpdate, db: Session = Depends(get_db
     return get_report(case_id, db)
 
 
+
+
+from app.services import ai_client
+
+
+@router.post("/{case_id}/follow-up")
+def submit_follow_up(
+    case_id: str,
+    image: UploadFile = File(...),
+    note: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    current_value = db.execute(
+        text("SELECT status FROM cases WHERE case_id = :c"), {"c": case_id}
+    ).scalar()
+    if not current_value:
+        raise HTTPException(status_code=404, detail="Case not found")
+
+    original = db.execute(
+        text(
+            "SELECT file_path FROM case_images "
+            "WHERE case_id = :c AND image_type = 'ORIGINAL' ORDER BY id LIMIT 1"
+        ),
+        {"c": case_id},
+    ).scalar()
+
+    filename = save_image(image)
+    new_path = f"/uploads/{filename}"
+
+    # AI comparison. Without the AI, similarity is 0.0 and the result is only a suggestion.
+    sim = 0.0
+    if original:
+        sim = ai_client.similarity(
+            "uploads/" + original.replace("/uploads/", ""),
+            "uploads/" + filename,
+        )
+    # [DECISION REQUIRED] real REMAINS/EXPANDED/REMOVED logic comes from Member 3's comparison.
+    removal_status = "REMAINS"
+
+    db.execute(
+        text(
+            "INSERT INTO case_images (case_id, image_type, file_path, note, "
+            "removal_status, image_similarity) "
+            "VALUES (:c, 'FOLLOW_UP', :p, :n, :r, :s)"
+        ),
+        {"c": case_id, "p": new_path, "n": note, "r": removal_status, "s": sim},
+    )
+
+    if current_value == "IN_PROGRESS":
+        db.execute(
+            text("UPDATE cases SET status = 'VERIFICATION_PENDING', updated_at = now() WHERE case_id = :c"),
+            {"c": case_id},
+        )
+        db.execute(
+            text(
+                "INSERT INTO status_history (case_id, old_status, new_status, note) "
+                "VALUES (:c, 'IN_PROGRESS', 'VERIFICATION_PENDING', 'Follow-up photo submitted')"
+            ),
+            {"c": case_id},
+        )
+    db.commit()
+    return {
+        "image": new_path,
+        "created_at": datetime.now(timezone.utc),
+        "note": note,
+        "removal_status": removal_status,
+        "image_similarity": sim,
+    }
+
