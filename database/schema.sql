@@ -32,3 +32,52 @@ CREATE TABLE IF NOT EXISTS cases (
 
 -- Fast "find nearby cases" searches (used for duplicate detection)
 CREATE INDEX IF NOT EXISTS idx_cases_location ON cases USING GIST (location);
+
+CREATE TABLE IF NOT EXISTS case_images (
+    id SERIAL PRIMARY KEY,
+    case_id VARCHAR(20) NOT NULL REFERENCES cases(case_id),
+    image_type VARCHAR(20) NOT NULL CHECK (image_type IN ('ORIGINAL', 'FOLLOW_UP')),
+    file_path TEXT NOT NULL,
+    note TEXT DEFAULT '',
+    removal_status VARCHAR(20) CHECK (removal_status IN ('REMAINS', 'EXPANDED', 'REMOVED')),
+    image_similarity DOUBLE PRECISION,
+    uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS detections (
+    id SERIAL PRIMARY KEY,
+    image_id INTEGER NOT NULL REFERENCES case_images(id),
+    category VARCHAR(20) NOT NULL
+        CHECK (category IN ('RUBBLE', 'SAND', 'BRICKS', 'CEMENT_BAGS', 'METAL_RODS', 'UNKNOWN')),
+    confidence DOUBLE PRECISION NOT NULL,
+    bbox JSONB
+);
+
+CREATE TABLE IF NOT EXISTS status_history (
+    id SERIAL PRIMARY KEY,
+    case_id VARCHAR(20) NOT NULL REFERENCES cases(case_id),
+    old_status VARCHAR(30),
+    new_status VARCHAR(30) NOT NULL,
+    note TEXT DEFAULT '',
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS duplicate_links (
+    id SERIAL PRIMARY KEY,
+    case_id VARCHAR(20) NOT NULL REFERENCES cases(case_id),
+    duplicate_image_path TEXT,
+    location_similarity DOUBLE PRECISION,
+    image_similarity DOUBLE PRECISION,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS verifications (
+    id SERIAL PRIMARY KEY,
+    case_id VARCHAR(20) NOT NULL REFERENCES cases(case_id),
+    ai_removal_status VARCHAR(20),
+    ai_similarity DOUBLE PRECISION,
+    verified BOOLEAN NOT NULL,
+    note TEXT DEFAULT '',
+    verified_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
