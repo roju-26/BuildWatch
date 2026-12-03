@@ -9,6 +9,7 @@ from app.database.session import get_db
 from app.enums import CaseStatus, PublicAreaType, Role
 from app.schemas.case import Case, HistoryItem, StatusUpdate
 from app.services.case_id import generate_case_id
+from app.services.duplicates import find_duplicate
 from app.services.severity import calculate_severity
 from app.services.status_flow import is_allowed
 from app.utils.image_storage import save_image
@@ -116,6 +117,21 @@ def create_report(
     db: Session = Depends(get_db),
 ):
     filename = save_image(image)
+    dup = find_duplicate(db, latitude, longitude)
+    if dup:
+        db.execute(
+            text(
+                "INSERT INTO duplicate_links (case_id, duplicate_image_path, "
+                "location_similarity, image_similarity) VALUES (:c, :p, :ls, 0.0)"
+            ),
+            {
+                "c": dup["matched_case_id"],
+                "p": f"/uploads/{filename}",
+                "ls": dup["location_similarity"],
+            },
+        )
+        db.commit()
+        return get_report(dup["matched_case_id"], db)
     case_id = generate_case_id(db)
     db.execute(
         text(
@@ -177,4 +193,154 @@ def update_status(case_id: str, body: StatusUpdate, db: Session = Depends(get_db
     )
     db.commit()
     return get_report(case_id, db)
+
+
+
+
+from app.services import ai_client
+
+
+@router.post("/{case_id}/follow-up")
+def submit_follow_up(
+    case_id: str,
+    image: UploadFile = File(...),
+    note: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    current_value = db.execute(
+        text("SELECT status FROM cases WHERE case_id = :c"), {"c": case_id}
+    ).scalar()
+    if not current_value:
+        raise HTTPException(status_code=404, detail="Case not found")
+
+    original = db.execute(
+        text(
+            "SELECT file_path FROM case_images "
+            "WHERE case_id = :c AND image_type = 'ORIGINAL' ORDER BY id LIMIT 1"
+        ),
+        {"c": case_id},
+    ).scalar()
+
+    filename = save_image(image)
+    new_path = f"/uploads/{filename}"
+
+    # AI comparison. Without the AI, similarity is 0.0 and the result is only a suggestion.
+    sim = 0.0
+    if original:
+        sim = ai_client.similarity(
+            "uploads/" + original.replace("/uploads/", ""),
+            "uploads/" + filename,
+        )
+    # [DECISION REQUIRED] real REMAINS/EXPANDED/REMOVED logic comes from Member 3's comparison.
+    removal_status = "REMAINS"
+
+    db.execute(
+        text(
+            "INSERT INTO case_images (case_id, image_type, file_path, note, "
+            "removal_status, image_similarity) "
+            "VALUES (:c, 'FOLLOW_UP', :p, :n, :r, :s)"
+        ),
+        {"c": case_id, "p": new_path, "n": note, "r": removal_status, "s": sim},
+    )
+
+    if current_value == "IN_PROGRESS":
+        db.execute(
+            text("UPDATE cases SET status = 'VERIFICATION_PENDING', updated_at = now() WHERE case_id = :c"),
+            {"c": case_id},
+        )
+        db.execute(
+            text(
+                "INSERT INTO status_history (case_id, old_status, new_status, note) "
+                "VALUES (:c, 'IN_PROGRESS', 'VERIFICATION_PENDING', 'Follow-up photo submitted')"
+            ),
+            {"c": case_id},
+        )
+    db.commit()
+    return {
+        "image": new_path,
+        "created_at": datetime.now(timezone.utc),
+        "note": note,
+        "removal_status": removal_status,
+        "image_similarity": sim,
+    }
+
+
+
+from app.schemas.case import VerifyRequest
+
+
+@router.post("/{case_id}/verify", response_model=Case)
+def verify_report(case_id: str, body: VerifyRequest, db: Session = Depends(get_db)):
+    current_value = db.execute(
+        text("SELECT status FROM cases WHERE case_id = :c"), {"c": case_id}
+    ).scalar()
+    if not current_value:
+        raise HTTPException(status_code=404, detail="Case not found")
+    if current_value != "VERIFICATION_PENDING":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Case must be VERIFICATION_PENDING to verify (now {current_value})",
+        )
+
+    last = db.execute(
+        text(
+            "SELECT removal_status, image_similarity FROM case_images "
+            "WHERE case_id = :c AND image_type = 'FOLLOW_UP' ORDER BY id DESC LIMIT 1"
+        ),
+        {"c": case_id},
+    ).mappings().first()
+
+    new_status = "RESOLVED" if body.verified else "IN_PROGRESS"
+    default_note = "Verified by administrator" if body.verified else "Not verified, sent back to work"
+
+    db.execute(
+        text(
+            "INSERT INTO verifications (case_id, ai_removal_status, ai_similarity, verified, note) "
+            "VALUES (:c, :r, :s, :v, :n)"
+        ),
+        {
+            "c": case_id,
+            "r": last["removal_status"] if last else None,
+            "s": last["image_similarity"] if last else None,
+            "v": body.verified,
+            "n": body.note,
+        },
+    )
+    db.execute(
+        text("UPDATE cases SET status = :s, updated_at = now() WHERE case_id = :c"),
+        {"s": new_status, "c": case_id},
+    )
+    db.execute(
+        text(
+            "INSERT INTO status_history (case_id, old_status, new_status, note) "
+            "VALUES (:c, 'VERIFICATION_PENDING', :n, :note)"
+        ),
+        {"c": case_id, "n": new_status, "note": body.note or default_note},
+    )
+    db.commit()
+    return get_report(case_id, db)
+
+
+
+from fastapi import Response
+from app.services.report_pdf import build_pdf
+
+
+@router.get("/{case_id}/evidence-report")
+def evidence_report(case_id: str, db: Session = Depends(get_db)):
+    case = get_report(case_id, db)
+    history = get_history(case_id, db)
+    ver = db.execute(
+        text(
+            "SELECT ai_removal_status, ai_similarity, verified, note FROM verifications "
+            "WHERE case_id = :c ORDER BY id DESC LIMIT 1"
+        ),
+        {"c": case_id},
+    ).mappings().first()
+    pdf = build_pdf(case, history, dict(ver) if ver else None)
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{case_id}-evidence-report.pdf"'},
+    )
 
