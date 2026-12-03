@@ -320,3 +320,27 @@ def verify_report(case_id: str, body: VerifyRequest, db: Session = Depends(get_d
     db.commit()
     return get_report(case_id, db)
 
+
+
+from fastapi import Response
+from app.services.report_pdf import build_pdf
+
+
+@router.get("/{case_id}/evidence-report")
+def evidence_report(case_id: str, db: Session = Depends(get_db)):
+    case = get_report(case_id, db)
+    history = get_history(case_id, db)
+    ver = db.execute(
+        text(
+            "SELECT ai_removal_status, ai_similarity, verified, note FROM verifications "
+            "WHERE case_id = :c ORDER BY id DESC LIMIT 1"
+        ),
+        {"c": case_id},
+    ).mappings().first()
+    pdf = build_pdf(case, history, dict(ver) if ver else None)
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{case_id}-evidence-report.pdf"'},
+    )
+
