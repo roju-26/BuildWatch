@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timezone
 from typing import List
 
@@ -8,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.enums import CaseStatus, PublicAreaType, Role
 from app.schemas.case import Case, HistoryItem, StatusUpdate
+from app.config import settings
+from app.services.analysis import save_detections
 from app.services.case_id import generate_case_id
 from app.services.duplicates import find_duplicate
 from app.services.severity import calculate_severity
@@ -132,6 +135,7 @@ def create_report(
         )
         db.commit()
         return get_report(dup["matched_case_id"], db)
+    ai = ai_client.analyze(os.path.join(settings.IMAGE_UPLOAD_PATH, filename))
     case_id = generate_case_id(db)
     db.execute(
         text(
@@ -146,7 +150,7 @@ def create_report(
             "desc": description,
             "lat": latitude,
             "lng": longitude,
-            "area": public_area_type.value, "sev": calculate_severity(None, public_area_type.value),
+            "area": public_area_type.value, "sev": calculate_severity(ai.get("primary_category"), public_area_type.value),
         },
     )
     db.execute(
@@ -163,6 +167,7 @@ def create_report(
         ),
         {"c": case_id},
     )
+    save_detections(db, case_id, ai)
     db.commit()
     return get_report(case_id, db)
 
@@ -343,4 +348,5 @@ def evidence_report(case_id: str, db: Session = Depends(get_db)):
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{case_id}-evidence-report.pdf"'},
     )
+
 
