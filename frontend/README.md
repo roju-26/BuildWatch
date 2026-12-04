@@ -79,3 +79,23 @@ src/
 
 - Shared names (roles, categories, statuses, severity 1 to 4) are defined once in `src/constants.js`.
 - The AI before/after result is shown as a suggestion only. The administrator verifies the final result.
+
+
+# BuildWatch AI module (Member 3)
+
+Run from the repo root, with the repo root on PYTHONPATH:
+
+    from ai import analyze_image, compute_similarity, compare_before_after
+
+| Function | Input | Output |
+|---|---|---|
+| analyze_image(path) | image file path | AI result dict |
+| compute_similarity(path_a, path_b) | two image paths | float 0.0-1.0 |
+| compare_before_after(before, after) | two image paths | AI result dict with removal_status |
+
+AI result dict: detections[{category, confidence, bbox[x1,y1,x2,y2]}], primary_category,
+confidence, severity (always 0, backend calculates), affected_area (always ""),
+image_similarity, removal_status (REMAINS | EXPANDED | REMOVED, or "" for single image).
+
+Errors (ai.errors): ImageLoadError, ModelNotFoundError (both subclass AIModuleError).
+Settings: ai/config.py and .env (AI_MODEL_PATH, AI_MOCK_MODE, DETECTION_CONF_THRESHOLD).
