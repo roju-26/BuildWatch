@@ -1,0 +1,43 @@
+.login-card {
+  max-width: 420px;
+  margin: 40px auto;
+}
+
+.login-card input[type="password"] {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  font: inherit;
+  background: #f8fafc;
+  transition: all 0.2s;
+}
+.login-card input[type="password"]:focus {
+  outline: none;
+  border-color: var(--primary);
+  background: white;
+  box-shadow: 0 0 0 4px rgba(13, 148, 136, 0.12);
+}
+
+.login-note {
+  margin-top: 14px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.nav-links .nav-logout {
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  font-size: 0.9rem;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+  transition: background 0.2s;
+}
+.nav-links .nav-logout:hover {
+  background: #fecaca;
+}
