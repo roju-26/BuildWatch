@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import LocationPicker from "../components/LocationPicker";
 import { PUBLIC_AREA_TYPES, ROLES } from "../constants";
 import { createReport } from "../services/api";
+import { compressImage } from "../utils/imageUtils";
 
 export default function ReportForm() {
   const [image, setImage] = useState(null);
@@ -13,6 +14,17 @@ export default function ReportForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
+
+  // Build the preview address once per photo, not on every keystroke.
+  const previewUrl = useMemo(
+    () => (image ? URL.createObjectURL(image) : null),
+    [image],
+  );
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   function handlePick(lat, lng) {
     setLatitude(lat);
@@ -39,16 +51,18 @@ export default function ReportForm() {
     if (latitude === null)
       return setError("Please choose a location on the map.");
 
-    const formData = new FormData();
-    formData.append("image", image);
-    formData.append("description", description);
-    formData.append("latitude", latitude);
-    formData.append("longitude", longitude);
-    formData.append("public_area_type", areaType);
-    formData.append("reporter_role", role);
-
     try {
       setLoading(true);
+      const photo = await compressImage(image);
+
+      const formData = new FormData();
+      formData.append("image", photo);
+      formData.append("description", description);
+      formData.append("latitude", latitude);
+      formData.append("longitude", longitude);
+      formData.append("public_area_type", areaType);
+      formData.append("reporter_role", role);
+
       const data = await createReport(formData);
       setResult(data);
     } catch (err) {
@@ -81,12 +95,8 @@ export default function ReportForm() {
             onChange={(e) => setImage(e.target.files[0])}
           />
         </label>
-        {image && (
-          <img
-            className="preview"
-            src={URL.createObjectURL(image)}
-            alt="preview"
-          />
+        {previewUrl && (
+          <img className="preview" src={previewUrl} alt="preview" />
         )}
       </div>
 

@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { submitFollowUp } from "../services/api";
+import { compressImage } from "../utils/imageUtils";
 
 export default function FollowUpUpload({ caseId, onDone }) {
   const [image, setImage] = useState(null);
@@ -7,17 +8,27 @@ export default function FollowUpUpload({ caseId, onDone }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const previewUrl = useMemo(
+    () => (image ? URL.createObjectURL(image) : null),
+    [image],
+  );
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
     if (!image) return setError("Please choose a follow-up photograph.");
 
-    const formData = new FormData();
-    formData.append("image", image);
-    formData.append("note", note);
-
     try {
       setLoading(true);
+      const photo = await compressImage(image);
+      const formData = new FormData();
+      formData.append("image", photo);
+      formData.append("note", note);
       await submitFollowUp(caseId, formData);
       setImage(null);
       setNote("");
@@ -46,12 +57,8 @@ export default function FollowUpUpload({ caseId, onDone }) {
           onChange={(e) => setImage(e.target.files[0])}
         />
       </label>
-      {image && (
-        <img
-          className="preview"
-          src={URL.createObjectURL(image)}
-          alt="follow-up preview"
-        />
+      {previewUrl && (
+        <img className="preview" src={previewUrl} alt="follow-up preview" />
       )}
 
       <div className="field" style={{ marginTop: 14 }}>
